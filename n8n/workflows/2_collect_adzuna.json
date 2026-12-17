@@ -1,0 +1,297 @@
+{
+  "name": "Lead Engine · 2 Collect Adzuna",
+  "nodes": [
+    {
+      "id": "d42bd74c-fce2-5ece-bbde-8dc8bac77509",
+      "name": "Every day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "disabled": true,
+      "notes": "Off: Adzuna has no contacts. Turn on together with contact enrichment."
+    },
+    {
+      "id": "37fe7d5b-a515-5da1-a934-4a14b04482a4",
+      "name": "Run from dashboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        420
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-engine/adzuna",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "966a6191-cb37-5855-8f31-2ebad53646e7"
+    },
+    {
+      "id": "c1c86a20-321f-5b87-b48a-c3cc6af9ff0c",
+      "name": "Load profile (Python API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/profiles/recruiting",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "0137370f-72e8-5450-a2b6-e8c635140b0a",
+      "name": "Build search queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// One Adzuna search per role of the profile (roles live in profiles/<name>.yaml).\nreturn $json.roles.filter(r => r.search_query).map(r => ({ json: { query: r.search_query, role: r.name } }));"
+      }
+    },
+    {
+      "id": "4ca3cc16-6b57-5e9e-9e45-b57806b0ac5a",
+      "name": "Adzuna: search vacancies",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.adzuna.com/v1/api/jobs/us/search/1",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "app_id",
+              "value": "<ADZUNA_APP_ID>"
+            },
+            {
+              "name": "what",
+              "value": "={{ $json.query }}"
+            },
+            {
+              "name": "results_per_page",
+              "value": "50"
+            },
+            {
+              "name": "max_days_old",
+              "value": "1"
+            },
+            {
+              "name": "sort_by",
+              "value": "date"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "MUAY2lmC5WNLnRHI",
+          "name": "Lead Engine · Adzuna key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ef35df17-1b47-592d-827d-c6eced0ebdfa",
+      "name": "Read already seen posts",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "<AIRTABLE_BASE_ID>",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tbligvsXzwAeNJOhu",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "options": {
+          "fields": [
+            "URL"
+          ]
+        },
+        "filterByFormula": "IS_AFTER({Seen at}, DATEADD(NOW(), -7, 'days'))"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "4f6af52f-5841-5dfe-b8b6-3d0b201e98ee",
+      "name": "Vacancies → leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Adzuna vacancies -> leads in the common format. Skips vacancies we already processed.\nconst seen = new Set($input.all().map(i => (i.json.fields ?? i.json).URL).filter(Boolean));\nconst strip = (s) => String(s ?? '').replace(/<[^>]+>/g, '').trim();\nconst leads = [], posts = [], now = new Set();\nlet fetched = 0;\nfor (const resp of $('Adzuna: search vacancies').all()) {\n  for (const j of resp.json.results || []) {\n    fetched++;\n    const url = `https://www.adzuna.com/details/${j.id}`;\n    if (seen.has(url) || now.has(url)) continue;\n    now.add(url);\n    const predicted = String(j.salary_is_predicted) === '1'; // Adzuna's own estimate: not a fact\n    leads.push({\n      source: 'adzuna', source_url: j.redirect_url || url, raw_text: null,\n      company: strip(j.company?.display_name) || null, title: strip(j.title),\n      description: strip(j.description), location: j.location?.display_name || null,\n      salary_min: predicted ? null : (j.salary_min ?? null), salary_max: predicted ? null : (j.salary_max ?? null),\n      salary_period: 'year', posted_at: j.created, open_positions: 1,\n    });\n    posts.push({ url, source: 'adzuna', type: 'job' });\n  }\n}\nif (!posts.length) return [];\nreturn [{ json: {\n  source: 'adzuna', profile: 'recruiting', started_at: $execution.startedAt ?? new Date().toISOString(),\n  leads, posts, errors: [],\n  stats: { posts_fetched: fetched, new_posts: posts.length, job_posts: posts.length, agencies: 0 },\n} }];"
+      }
+    },
+    {
+      "id": "7fdf6674-2f80-509a-ac4f-5785320711fa",
+      "name": "Process leads",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        300
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lRc8bqsHUv4wbdwL",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every day at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Load profile (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from dashboard": {
+      "main": [
+        [
+          {
+            "node": "Load profile (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load profile (Python API)": {
+      "main": [
+        [
+          {
+            "node": "Build search queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build search queries": {
+      "main": [
+        [
+          {
+            "node": "Adzuna: search vacancies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Adzuna: search vacancies": {
+      "main": [
+        [
+          {
+            "node": "Read already seen posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read already seen posts": {
+      "main": [
+        [
+          {
+            "node": "Vacancies → leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vacancies → leads": {
+      "main": [
+        [
+          {
+            "node": "Process leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "errorWorkflow": "T9ACiQoi7rv64IKH"
+  },
+  "id": "yTkGUfsXaykW1yv5"
+}

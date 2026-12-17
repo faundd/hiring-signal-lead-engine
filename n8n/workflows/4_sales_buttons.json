@@ -1,0 +1,194 @@
+{
+  "name": "Lead Engine · 4 Sales buttons",
+  "nodes": [
+    {
+      "id": "fd83793e-2f79-539d-80af-c086438ac212",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ee880fd2-5f99-538e-9e90-63ab6bc16196",
+      "name": "Get button presses (Python API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/telegram/button-presses",
+        "options": {}
+      }
+    },
+    {
+      "id": "42747abe-828c-5df9-a23d-a7f8af3d6f6c",
+      "name": "One item per press",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return $json.presses.map(p => ({ json: p }));"
+      }
+    },
+    {
+      "id": "0095a4a3-d7fc-5d50-9b7b-1051974b24fd",
+      "name": "Airtable: update lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.airtable.com/v0/<AIRTABLE_BASE_ID>/Leads/{{ $json.record_id }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ typecast: true, fields: { 'Status': $json.action === 'take' ? 'In progress' : 'Not relevant', 'Assigned to': $json.user } }) }}"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "bdeb6b6c-fa9f-5e6f-a497-0969d6f47e99",
+      "name": "Telegram: mark the card",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "operation": "editMessageText",
+        "chatId": "={{ $('One item per press').item.json.chat_id }}",
+        "messageId": "={{ $('One item per press').item.json.message_id }}",
+        "text": "={{ $('One item per press').item.json.message_text }}\n\n{{ $('One item per press').item.json.action === 'take' ? '✅ Взял в работу: ' : '❌ Не подходит, отметил ' }}{{ $('One item per press').item.json.user }}",
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "H2IH08EiIlNLni8Z",
+          "name": "Lead Engine · Telegram bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5d237197-c6bb-566a-bf9f-0b3e777cea1a",
+      "name": "Telegram: answer the button",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $('One item per press').item.json.query_id }}",
+        "additionalFields": {
+          "text": "={{ $('One item per press').item.json.action === 'take' ? 'Лид закреплён за тобой' : 'Отмечено' }}"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "H2IH08EiIlNLni8Z",
+          "name": "Lead Engine · Telegram bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Get button presses (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get button presses (Python API)": {
+      "main": [
+        [
+          {
+            "node": "One item per press",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per press": {
+      "main": [
+        [
+          {
+            "node": "Airtable: update lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: update lead": {
+      "main": [
+        [
+          {
+            "node": "Telegram: mark the card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: mark the card": {
+      "main": [
+        [
+          {
+            "node": "Telegram: answer the button",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "errorWorkflow": "T9ACiQoi7rv64IKH",
+    "saveDataSuccessExecution": "none"
+  },
+  "id": "NRnsyw2HZRAxKx1X"
+}

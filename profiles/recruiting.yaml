@@ -1,0 +1,113 @@
+# Profile: recruiting agency that places workers (CIS-migrant talent pool) at US small businesses.
+# The agency is paid per hire, so a lead is worth more when the company needs
+# several people, pays well, is in a hurry, and we can reach the decision maker.
+
+name: recruiting
+description: Recruiting agency (pay-per-hire) placing blue-collar workers at US small businesses
+
+# Roles we can actually fill. weight = how well our candidate pool covers the role (0..1).
+roles:
+  - name: CDL truck driver
+    search_query: cdl driver        # what n8n asks Adzuna
+    weight: 1.0
+    keywords: ["cdl", "truck driver", "owner operator", "otr driver", "class a", "водитель cdl", "трак"]
+  - name: Auto mechanic / technician
+    search_query: auto mechanic        # what n8n asks Adzuna
+    weight: 0.9
+    keywords: ["mechanic", "auto technician", "diesel technician", "механик", "автомеханик"]
+  - name: Construction worker
+    search_query: construction laborer        # what n8n asks Adzuna
+    weight: 0.8
+    keywords: ["construction", "carpenter", "framer", "roofer", "drywall", "laborer", "стройка", "строител", "кровельщ"]
+  - name: Warehouse worker
+    search_query: warehouse worker        # what n8n asks Adzuna
+    weight: 0.7
+    keywords: ["warehouse", "forklift", "picker", "packer", "склад", "погрузчик"]
+  - name: Cleaner
+    search_query: cleaner        # what n8n asks Adzuna
+    weight: 0.6
+    keywords: ["cleaner", "cleaning", "housekeeper", "janitor", "клининг", "уборк"]
+  - name: Caregiver
+    search_query: caregiver        # what n8n asks Adzuna
+    weight: 0.6
+    keywords: ["caregiver", "home health aide", "сиделк", "уход за"]
+
+# Not our clients: big enterprises have in-house HR, staffing agencies are competitors.
+exclude_company_keywords: ["amazon", "walmart", "fedex", "ups", "target", "home depot", "lowe's",
+  "costco", "cvs", "walgreens", "staffing", "recruiting", "recruitment", "talent", "personnel",
+  "manpower", "adecco", "randstad", "robert half", "aerotek", "kelly services", "employment"]
+
+# Vacancies outside the roles above are not thrown away: a pay-per-hire recruiter
+# can still close some of them. They get this weight (0..1) instead of the archive.
+other_roles_weight: 0.3
+
+urgency_keywords: ["urgent", "asap", "immediately", "start today", "start tomorrow", "срочно", "сегодня", "немедленно"]
+
+# Annual salary (USD) -> points. Highest matching threshold wins.
+salary_points:
+  - { min_annual: 70000, points: 15 }
+  - { min_annual: 50000, points: 10 }
+  - { min_annual: 35000, points: 6 }
+  - { min_annual: 0, points: 3 }
+unknown_salary_points: 5
+
+# Who gets the lead (lead routing).
+# >= senior_min      -> experienced sales reps
+# >= junior_min      -> new sales reps (practice on cheaper leads)
+# below junior_min   -> archive, nobody is distracted by it
+# A lead without a phone / Telegram / email is useless for sales:
+# it is not saved at all (only counted in the run log as "Without contact").
+require_direct_contact: true
+
+# 1 = if the daily target is missed, the evening report hands the missing number
+# of leads to juniors from the archive (real leads with contacts, just lower score).
+archive_autofill: 1
+
+routing:
+  senior_min: 60
+  junior_min: 20
+
+# How many NEW unique leads (senior + junior) we want per day.
+# The evening report compares the real result with this number and, if it is
+# not reached, says why, using the real funnel numbers. Leads are never invented.
+daily_target: 15
+
+# Where to look. n8n reads this list from GET /profiles/recruiting,
+# so adding a source = adding a line here, no workflow changes.
+sources:
+  adzuna:
+    country: us
+    max_days_old: 1
+  telegram_channels:   # public feeds, read via https://t.me/s/<name>
+    - rabota_chicago        # employers in IL, trucking & mechanics
+    - rabota_newjersey      # NJ, manufacturing & technicians
+    - rabota_philadelphia   # PA / NY / NJ
+    - rabota_dallas         # TX, CDL, construction, landscaping
+    - trucksjobsinusa       # trucking companies, CDL / non-CDL
+    - cdl_jobs_usa          # CDL A drivers, owner-operators
+    - amerrigo              # NY area, office & medical
+    - ny_rabota             # NY board, mixed (housing/ads filtered by AI)
+    - rabota_la             # LA board, mixed
+    - rabota_boston         # MA, low volume
+    - njrabota              # NJ / PA, almost every post has a phone
+    - nyc_rabota            # NYC, 3.9K subscribers
+    - rabota_losangeles     # LA, 3.1K subscribers
+    - work_illinois         # Chicago, Ukrainian-speaking, 5.3K subscribers
+    - rabota_sandiego       # CA, translated US vacancies
+    - rabota_jacksonville   # FL
+    - rabota_sanantonio     # TX
+    # found 2026-12-17 by a source search: small (~0.1-0.5 posts/day), but phones in posts
+    - work_in_usa           # NYC and other cities, 5.9K subscribers
+    - work_chicago          # Chicago: construction, drivers
+    - texas_jobs            # Austin, Dallas, Houston
+    - pittsburgh_work       # PA, mixed with rentals
+    - trucking_jobsus       # EN, small carriers with MC/USDOT
+    - cdl_jobs_us           # EN, CDL, contact = Telegram @handle
+    # found 2026-12-17: large and active (~7-10 posts/day each)
+    - jobsinnewyork         # NYC, 23.6K subscribers
+    - jobsin_chicago        # Chicago, 21.3K
+    - jobsinlosangeles      # LA, 17.4K
+    - cdldriverjobsinusa    # CDL drivers, 7K
+    - jobs_nyc_usa          # NYC, 6K
+    - truckingus            # trucking, 5.4K
+    - truck_jobs            # EN: CDL / owner-operators (one recruiter)

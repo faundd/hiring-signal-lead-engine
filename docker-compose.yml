@@ -1,0 +1,16 @@
+# Python API + dashboard. n8n runs in its own container (see README).
+services:
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: lead-engine-api
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./profiles:/srv/profiles:ro   # edit a profile -> applied on the next request
+      - ./web:/srv/web:ro             # dashboard files
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach n8n webhooks on the host
+    restart: unless-stopped

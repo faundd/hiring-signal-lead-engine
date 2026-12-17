@@ -1,0 +1,313 @@
+{
+  "name": "Lead Engine · 6 Daily report",
+  "nodes": [
+    {
+      "id": "0304427c-bc74-5f6f-868e-fe97cc7e3e27",
+      "name": "Every day at 20:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 20
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00c576a6-1500-5a21-954f-1cc0aeb2672f",
+      "name": "Run from dashboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        420
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-engine/report",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "44dc620a-06ef-5fab-beec-289665641bfb"
+    },
+    {
+      "id": "18db90d8-7050-53cf-91a5-ab219ded2b04",
+      "name": "Load profile (Python API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/profiles/recruiting",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "32c36bbf-cd86-563b-bd8f-9b6cfd5d5bed",
+      "name": "Read today runs",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "<AIRTABLE_BASE_ID>",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblhdZsdFBMxAgdFd",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "options": {
+          "fields": [
+            "Run",
+            "New posts",
+            "Job posts",
+            "Agencies",
+            "Without contact",
+            "Archived",
+            "Leads created",
+            "Leads updated",
+            "Errors"
+          ]
+        },
+        "filterByFormula": "DATETIME_FORMAT(SET_TIMEZONE({Started at}, 'Europe/Kyiv'), 'YYYY-MM-DD') = DATETIME_FORMAT(SET_TIMEZONE(NOW(), 'Europe/Kyiv'), 'YYYY-MM-DD')"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "f85c717a-e653-5767-b289-b76ad1ed3731",
+      "name": "Read today leads",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "<AIRTABLE_BASE_ID>",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblmxJkjgvzCzdjp9",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "options": {
+          "fields": [
+            "Dedupe key",
+            "Tier",
+            "Sent from archive"
+          ]
+        },
+        "filterByFormula": "DATETIME_FORMAT(SET_TIMEZONE({First seen}, 'Europe/Kyiv'), 'YYYY-MM-DD') = DATETIME_FORMAT(SET_TIMEZONE(NOW(), 'Europe/Kyiv'), 'YYYY-MM-DD')"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "49723321-ac05-5329-b11e-7d03471d0187",
+      "name": "Build honest report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Compares today's REAL result with the daily target from the profile.\n// If the target is missed, it says so and explains why with the real funnel numbers.\n// Nothing here can create a lead: leads only come from real posts.\nconst profile = $('Load profile (Python API)').first().json;\nconst target = profile.daily_target || 0;\nconst runs = $('Read today runs').all().map(i => i.json.fields ?? i.json).filter(r => r['Run']);\nconst leads = $('Read today leads').all().map(i => i.json.fields ?? i.json).filter(l => l['Dedupe key']);\nconst sum = (k) => runs.reduce((a, r) => a + (r[k] || 0), 0);\n// leads handed out from the archive are not \"found today\": they must not inflate the result\nconst found = leads.filter(l => (l['Tier'] === 'senior' || l['Tier'] === 'junior') && !l['Sent from archive']);\nconst senior = found.filter(l => l['Tier'] === 'senior').length;\nconst f = { newPosts: sum('New posts'), jobs: sum('Job posts'), agencies: sum('Agencies'),\n            noContact: sum('Without contact'), archived: sum('Archived'), repeats: sum('Leads updated') };\nconst errorRuns = runs.filter(r => r['Errors']).length;\nconst date = new Date().toLocaleDateString('ru-RU', { timeZone: 'Europe/Kyiv' });\n\nlet verdict, archiveCount = 0;\nif (!runs.length) {\n  verdict = '⚠️ Сегодня не было ни одного запуска сбора. Проверь, что n8n и Python-сервис работают.';\n} else if (found.length >= target) {\n  verdict = `✅ Цель выполнена: ${found.length} из ${target} новых уникальных лидов.`;\n} else {\n  const why = [];\n  if (f.newPosts < target * 3) why.push(`мало новых публикаций в источниках: ${f.newPosts} за день — каналов недостаточно для такой цели`);\n  if (f.noContact) why.push(`${f.noContact} вакансий без телефона / Telegram / email — это не лиды`);\n  if (f.archived) why.push(`${f.archived} компаний не подходят под профиль (роль, корпорация, агентство)`);\n  if (f.agencies) why.push(`${f.agencies} постов от агентств-конкурентов`);\n  if (f.repeats) why.push(`${f.repeats} публикаций — повторы уже известных компаний`);\n  if (errorRuns) why.push(`технические ошибки в ${errorRuns} запусках (подробности в таблице Runs)`);\n  verdict = `⚠️ Цель НЕ выполнена: найдено ${found.length} из ${target} новых уникальных лидов.\\n` +\n    `Почему (по фактическим данным за день):\\n• ${why.join('\\n• ') || 'новых подходящих вакансий сегодня просто не было'}\\n\\n` +\n    `Система не придумывает лиды: каждый лид — реальная публикация со ссылкой. ` +\n    `Чтобы добрать цель: подключить новые источники (служебный Telegram-аккаунт для открытых групп) или платный поиск контактов.`;\n  if (profile.archive_autofill) {\n    archiveCount = target - found.length;\n    verdict += `\\n\\n📦 Добор из архива: до ${archiveCount} лидов отправлено джунам. Это реальные компании с контактами, просто с низкой оценкой.`;\n  }\n}\nconst text = [\n  `📊 Lead Engine · отчёт за ${date} (профиль: ${profile.name})`, '', verdict, '',\n  'Воронка за день:',\n  `📥 новых публикаций: ${f.newPosts}`,\n  `💼 из них вакансий работодателей: ${f.jobs}`,\n  `🏢 агентства-конкуренты: ${f.agencies}`,\n  `📭 без контакта (не сохранены): ${f.noContact}`,\n  `🗄 не наш профиль (архив): ${f.archived}`,\n  `🔁 повторы известных компаний: ${f.repeats}`,\n  `🎯 новые лиды: ${found.length} (Senior ${senior} / Junior ${found.length - senior})`,\n  `⚙️ запусков сбора: ${runs.length}`,\n].join('\\n');\nreturn [{ json: { text, archive_count: archiveCount } }];"
+      }
+    },
+    {
+      "id": "f988e155-6a67-5286-9625-a582100755fc",
+      "name": "Telegram: send report",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "chatId": "<TELEGRAM_ALERT_CHAT_ID>",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "H2IH08EiIlNLni8Z",
+          "name": "Lead Engine · Telegram bot"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "9ca677c5-51c9-5f32-ad4c-8e1ba43c4def",
+      "name": "Archive top-up needed?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        500
+      ],
+      "parameters": {
+        "jsCode": "return $json.archive_count > 0 ? [{ json: { count: $json.archive_count } }] : [];"
+      }
+    },
+    {
+      "id": "e3505eaf-293a-577a-9013-3f80f9d02b62",
+      "name": "Hand archive leads to juniors",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        500
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/lead-engine/archive",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ count: $json.count, reason: 'daily target missed' }) }}"
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every day at 20:00": {
+      "main": [
+        [
+          {
+            "node": "Load profile (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from dashboard": {
+      "main": [
+        [
+          {
+            "node": "Load profile (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load profile (Python API)": {
+      "main": [
+        [
+          {
+            "node": "Read today runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read today runs": {
+      "main": [
+        [
+          {
+            "node": "Read today leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read today leads": {
+      "main": [
+        [
+          {
+            "node": "Build honest report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build honest report": {
+      "main": [
+        [
+          {
+            "node": "Telegram: send report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Archive top-up needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archive top-up needed?": {
+      "main": [
+        [
+          {
+            "node": "Hand archive leads to juniors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "errorWorkflow": "T9ACiQoi7rv64IKH"
+  },
+  "id": "QRUT3sCYvYn85DMP"
+}

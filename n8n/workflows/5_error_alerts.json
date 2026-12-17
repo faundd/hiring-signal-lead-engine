@@ -1,0 +1,57 @@
+{
+  "name": "Lead Engine · 5 Error alerts",
+  "nodes": [
+    {
+      "id": "78600b72-3eba-5da1-809b-610f9d98e917",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "4653c8cf-2cf6-5245-b2de-a2a9cbdd2e13",
+      "name": "Telegram: alert admin",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "chatId": "<TELEGRAM_ALERT_CHAT_ID>",
+        "text": "=⚠️ Lead Engine: ошибка в «{{ $json.workflow.name }}»\nУзел: {{ $json.execution.lastNodeExecuted }}\nОшибка: {{ $json.execution.error.message }}\n{{ $json.execution.url }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "H2IH08EiIlNLni8Z",
+          "name": "Lead Engine · Telegram bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Telegram: alert admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv"
+  },
+  "id": "T9ACiQoi7rv64IKH"
+}

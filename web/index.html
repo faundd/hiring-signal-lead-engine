@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead Engine · дашборд</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #2563eb; --senior: #dc6803; --junior: #ca8a04; --ok: #15803d; --bad: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 20px 28px 8px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header .sub { color: var(--muted); }
+  header .updated { margin-left: auto; color: var(--muted); font-size: 12px; }
+  main { padding: 12px 28px 40px; display: grid; gap: 16px;
+         grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .card h2 { margin: 0 0 12px; font-size: 14px; color: var(--muted); font-weight: 600;
+             text-transform: uppercase; letter-spacing: .04em; }
+  .wide { grid-column: 1 / -1; }
+  .big { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 16px; color: var(--muted); font-weight: 500; }
+  .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 10px 0; }
+  .bar > div { height: 100%; background: var(--accent); transition: width .4s; }
+  .verdict { font-weight: 600; }
+  .verdict.ok { color: var(--ok); } .verdict.bad { color: var(--bad); }
+  .muted { color: var(--muted); }
+  .funnel { list-style: none; margin: 0; padding: 0; }
+  .funnel li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .funnel li:last-child { border: 0; }
+  .funnel b { font-variant-numeric: tabular-nums; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0; }
+  label span { color: var(--muted); font-size: 13px; }
+  input[type=number] { width: 80px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+                       font: inherit; text-align: right; }
+  button { font: inherit; padding: 8px 14px; border-radius: 7px; border: 1px solid var(--accent);
+           background: var(--accent); color: #fff; cursor: pointer; }
+  button.secondary { background: #fff; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .msg { font-size: 13px; min-height: 18px; margin-top: 8px; }
+  .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+  .filters { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  select, input[type=search] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  input[type=search] { flex: 1; min-width: 180px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 900px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  td.num { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .tier { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+  .tier.senior { background: #fff1e6; color: var(--senior); }
+  .tier.junior { background: #fef9c3; color: var(--junior); }
+  .tier.archive { background: #f3f4f6; color: var(--muted); }
+  .summary { color: var(--muted); font-size: 12px; max-width: 420px; }
+  a { color: var(--accent); text-decoration: none; }
+  .empty { padding: 24px; text-align: center; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--accent); white-space: nowrap; }
+  details ol { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+  .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #eef2ff; color: var(--accent); }
+  .actions-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  input[type=checkbox] { width: 18px; height: 18px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lead Engine</h1>
+  <span class="sub" id="profile">профиль: …</span>
+  <span class="updated" id="updated"></span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Сегодня</h2>
+    <div class="big" id="progress">– <small>/ –</small></div>
+    <div class="bar"><div id="bar" style="width:0"></div></div>
+    <div class="verdict" id="verdict">Загрузка…</div>
+    <div class="muted" id="split"></div>
+  </section>
+
+  <section class="card">
+    <h2>Воронка за день</h2>
+    <ul class="funnel" id="funnel"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Настройки бизнеса</h2>
+    <form id="settings">
+      <label><span>Дневная цель, новых лидов</span><input type="number" name="daily_target" min="1" max="1000"></label>
+      <label><span>Senior: оценка от</span><input type="number" name="senior_min" min="0" max="100"></label>
+      <label><span>Junior: оценка от</span><input type="number" name="junior_min" min="0" max="100"></label>
+      <label><span>Если цель не выполнена — вечером добирать из архива</span><input type="checkbox" name="archive_autofill"></label>
+      <div class="row" style="margin-top:10px"><button type="submit">Сохранить</button></div>
+      <div class="msg" id="settings-msg"></div>
+    </form>
+  </section>
+
+  <section class="card wide">
+    <h2>Действия</h2>
+    <div class="row">
+      <button data-action="telegram">Искать лидов в Telegram</button>
+      <button data-action="archive" class="secondary">Раздать джунам из архива</button>
+      <input type="number" id="archive-count" value="10" min="1" max="50" title="Сколько лидов раздать">
+      <button data-action="report" class="secondary">Прислать отчёт в Telegram</button>
+      <span class="msg" id="action-msg"></span>
+    </div>
+    <div class="actions-note" id="sources-note"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Лиды <span class="muted" id="lead-count" style="text-transform:none;font-weight:400"></span></h2>
+    <div class="filters">
+      <select id="f-tier">
+        <option value="">Все уровни</option><option value="senior">Senior</option>
+        <option value="junior">Junior</option><option value="archive">Архив</option>
+      </select>
+      <select id="f-status"><option value="">Все статусы</option></select>
+      <select id="f-date">
+        <option value="">За всё время</option><option value="0">Сегодня</option><option value="1">Вчера и сегодня</option>
+        <option value="7">За 7 дней</option><option value="30">За 30 дней</option>
+      </select>
+      <input type="date" id="f-day" title="Конкретный день">
+      <select id="f-city"><option value="">Все города</option></select>
+      <select id="f-role"><option value="">Все профессии</option></select>
+      <select id="f-lang"><option value="">Любой язык</option><option value="ru">RU</option><option value="en">EN</option></select>
+      <input type="search" id="f-text" placeholder="Поиск: компания, телефон, канал">
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>Оценка</th><th>Уровень</th><th>Компания / сводка</th><th>Роль</th><th>Где</th>
+        <th>Контакт</th><th>Публикации</th><th>Статус</th><th>Найден</th>
+      </tr></thead>
+      <tbody id="leads"><tr><td colspan="9" class="empty">Загрузка…</td></tr></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script>
+const PROFILE = new URLSearchParams(location.search).get('profile') || 'recruiting';
+let leads = [];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const TIER_RU = { senior: 'Senior', junior: 'Junior', archive: 'Архив' };
+const STATUS_RU = { 'New': 'Новый', 'In progress': 'В работе', 'Contacted': 'Связались', 'Won': 'Клиент',
+                    'Lost': 'Отказ', 'Not relevant': 'Не подходит' };
+
+async function api(path, options = {}) {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+  return body;
+}
+
+async function load() {
+  try {
+    const d = await api(`/dashboard/data?profile=${PROFILE}`);
+    renderToday(d.today);
+    $('sources-note').textContent = `Источники: ${d.channels} публичных Telegram-каналов. ` +
+      `В архиве ждут раздачи: ${d.today.archive_available}. Adzuna выключена: в её вакансиях нет контактов.`;
+    renderSettings(d.settings);
+    leads = d.leads;
+    renderOptions();
+    renderLeads();
+    $('profile').textContent = `профиль: ${d.profile}`;
+    $('updated').textContent = 'обновлено ' + new Date().toLocaleTimeString('ru-RU');
+  } catch (e) {
+    $('verdict').textContent = 'Не удалось загрузить данные: ' + e.message;
+    $('verdict').className = 'verdict bad';
+  }
+}
+
+function renderToday(t) {
+  $('progress').innerHTML = `${t.new_leads} <small>/ ${t.target} лидов</small>`;
+  $('bar').style.width = Math.min(100, t.target ? t.new_leads / t.target * 100 : 0) + '%';
+  const v = $('verdict');
+  if (!t.runs) { v.textContent = 'Сегодня ещё не было запусков сбора.'; v.className = 'verdict muted'; }
+  else if (t.new_leads >= t.target) { v.textContent = '✅ Цель на сегодня выполнена'; v.className = 'verdict ok'; }
+  else { v.textContent = `Ещё ${t.target - t.new_leads} до цели. Лиды не придумываются — только реальные публикации.`; v.className = 'verdict bad'; }
+  $('split').textContent = `Senior ${t.senior} · Junior ${t.junior} · запусков ${t.runs}` +
+    (t.runs_with_errors ? ` · с ошибками ${t.runs_with_errors}` : '');
+  const f = t.funnel;
+  $('funnel').innerHTML = [
+    ['📥 Новых публикаций', f['New posts']], ['💼 Вакансий работодателей', f['Job posts']],
+    ['🏢 Агентства-конкуренты', f['Agencies']], ['📭 Без контакта (не сохранены)', f['Without contact']],
+    ['🗄 Не наш профиль', f['Archived']], ['🔁 Повторы известных компаний', f['Leads updated']],
+  ].map(([k, n]) => `<li><span>${k}</span><b>${n ?? 0}</b></li>`).join('');
+}
+
+function renderSettings(s) {
+  const form = $('settings');
+  for (const [k, v] of Object.entries(s)) {
+    if (!form[k] || document.activeElement === form[k]) continue;
+    if (form[k].type === 'checkbox') form[k].checked = Boolean(v); else form[k].value = v;
+  }
+}
+
+// "Other: Barber" -> "Barber"; "Brooklyn, NY" -> "Brooklyn"
+const roleOf = (l) => String(l['Matched role'] || '').replace(/^Other:\s*/, '').trim();
+const cityOf = (l) => String(l.Location || '').split(',')[0].trim();
+
+function fillSelect(id, first, values, label = (v) => v) {
+  const sel = $(id), current = sel.value;
+  const counts = {};
+  values.filter(Boolean).forEach(v => counts[v] = (counts[v] || 0) + 1);
+  const sorted = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
+  sel.innerHTML = `<option value="">${first}</option>` +
+    sorted.map(v => `<option value="${esc(v)}">${esc(label(v))} (${counts[v]})</option>`).join('');
+  sel.value = current;
+}
+
+function renderOptions() {
+  fillSelect('f-status', 'Все статусы', leads.map(l => l.Status), s => STATUS_RU[s] || s);
+  fillSelect('f-city', 'Все города', leads.map(cityOf));
+  fillSelect('f-role', 'Все профессии', leads.map(roleOf));
+}
+
+function inDateRange(l) {
+  if (!l['First seen']) return false;
+  const seen = new Date(l['First seen']);
+  const day = $('f-day').value;
+  if (day) return seen.toLocaleDateString('sv-SE') === day;  // sv-SE gives YYYY-MM-DD
+  const range = $('f-date').value;
+  if (range === '') return true;
+  const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - Number(range));
+  return seen >= from;
+}
+
+function postsCell(l) {
+  const urls = String(l['Post URLs'] || l['Source URL'] || '').split('\n').filter(Boolean);
+  const chans = String(l.Channels || l.Source || '').split('\n').filter(Boolean);
+  if (!urls.length) return esc(l.Source);
+  const label = `${urls.length} публ. · ${chans.length} ${chans.length === 1 ? 'канал' : 'канала'}`;
+  return `<details><summary>${label}</summary><ol>` +
+    urls.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace('https://t.me/', '@'))}</a></li>`).join('') +
+    `</ol></details>`;
+}
+
+function renderLeads() {
+  const tier = $('f-tier').value, status = $('f-status').value, q = $('f-text').value.toLowerCase();
+  const city = $('f-city').value, role = $('f-role').value;
+  const rows = leads.filter(l => (!tier || l.Tier === tier) && (!status || l.Status === status) &&
+    (!city || cityOf(l) === city) && (!$('f-lang').value || (l.Language || 'ru') === $('f-lang').value) && (!role || roleOf(l) === role) && inDateRange(l) &&
+    (!q || [l.Company, l.Titles, l.Phone, l.Telegram, l.Email, l.Channels, l.Source].join(' ').toLowerCase().includes(q)));
+  $('lead-count').textContent = `${rows.length} из ${leads.length}`;
+  if (!rows.length) { $('leads').innerHTML = '<tr><td colspan="9" class="empty">Лидов не найдено</td></tr>'; return; }
+  $('leads').innerHTML = rows.map(l => {
+    const contact = [l.Phone, l.Telegram, l.Email].filter(Boolean).map(esc).join('<br>');
+    const source = postsCell(l);
+    const repeat = (l.Language === 'en' ? ' <span class="badge">EN</span>' : '') +
+      (l['Sent from archive'] ? ' <span class="badge">из архива</span>' : '');
+    const who = l['Assigned to'] ? `<br><span class="muted">${esc(l['Assigned to'])}</span>` : '';
+    return `<tr>
+      <td class="num">${l.Score ?? ''}</td>
+      <td><span class="tier ${esc(l.Tier)}">${esc(TIER_RU[l.Tier] || l.Tier)}</span></td>
+      <td><b>${esc(l.Company)}</b>${repeat}<div class="summary">${esc(l['AI summary'])}</div></td>
+      <td>${esc(roleOf(l))}</td>
+      <td>${esc(l.Location)}</td>
+      <td>${contact}</td>
+      <td>${source}</td>
+      <td>${esc(STATUS_RU[l.Status] || l.Status)}${who}</td>
+      <td class="muted">${l['First seen'] ? new Date(l['First seen']).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
+    </tr>`;
+  }).join('');
+}
+
+$('settings').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target, msg = $('settings-msg');
+  const values = Object.fromEntries(['daily_target', 'senior_min', 'junior_min'].map(k => [k, form[k].value]));
+  values.archive_autofill = form.archive_autofill.checked ? 1 : 0;
+  form.querySelector('button').disabled = true;
+  try {
+    await api(`/settings?profile=${PROFILE}`, { method: 'PUT', body: JSON.stringify(values) });
+    msg.textContent = 'Сохранено в Airtable. Применяется к следующему запуску.'; msg.className = 'msg ok';
+    load();
+  } catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }
+  form.querySelector('button').disabled = false;
+});
+
+document.querySelectorAll('[data-action]').forEach(btn => btn.addEventListener('click', async () => {
+  const msg = $('action-msg');
+  btn.disabled = true;
+  try {
+    const a = btn.dataset.action;
+    if (a === 'archive') {
+      await api(`/actions/archive?count=${$('archive-count').value}`, { method: 'POST' });
+      msg.textContent = 'Лиды из архива отправлены в группу джунов.';
+      setTimeout(load, 15000);
+    } else {
+      await api(`/actions/${a}`, { method: 'POST' });
+      msg.textContent = a === 'report' ? 'Отчёт отправлен в Telegram.'
+        : 'Поиск запущен. Обычно занимает 2–5 минут, страница обновится сама.';
+      if (a !== 'report') setTimeout(load, 120000);
+    }
+    msg.className = 'msg ok';
+  } catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }
+  btn.disabled = false;
+}));
+
+['f-tier', 'f-status', 'f-date', 'f-day', 'f-city', 'f-role', 'f-lang'].forEach(id => $(id).addEventListener('change', renderLeads));
+$('f-text').addEventListener('input', renderLeads);
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

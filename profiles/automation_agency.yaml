@@ -1,0 +1,60 @@
+# Profile: AI-automation agency. Same engine, different business:
+# a company that hires people for repetitive manual work is a prospect
+# for automating that work instead of hiring.
+
+name: automation_agency
+description: AI-automation agency looking for companies that hire people for repetitive manual work
+
+roles:
+  - name: Data entry
+    search_query: data entry
+    weight: 1.0
+    keywords: ["data entry", "data input", "ввод данных", "оператор пк"]
+  - name: Dispatcher
+    search_query: dispatcher
+    weight: 0.9
+    keywords: ["dispatcher", "dispatch", "диспетчер"]
+  - name: Customer support / call center
+    search_query: customer service representative
+    weight: 0.8
+    keywords: ["customer support", "call center", "customer service", "оператор колл", "поддержк"]
+  - name: Lead generation / appointment setter
+    search_query: appointment setter
+    weight: 0.8
+    keywords: ["appointment setter", "lead generation", "cold caller", "лидоген", "холодн"]
+  - name: Admin / office assistant
+    search_query: administrative assistant
+    weight: 0.6
+    keywords: ["administrative assistant", "office assistant", "virtual assistant", "администратор", "ассистент"]
+
+exclude_company_keywords: ["staffing", "recruiting", "amazon", "walmart"]
+
+urgency_keywords: ["urgent", "asap", "immediately", "срочно"]
+
+salary_points:
+  - { min_annual: 60000, points: 15 }
+  - { min_annual: 40000, points: 10 }
+  - { min_annual: 0, points: 5 }
+unknown_salary_points: 5
+
+# A lead without a phone / Telegram / email is useless for sales:
+# it is not saved at all (only counted in the run log as "Without contact").
+require_direct_contact: true
+
+# 1 = if the daily target is missed, the evening report hands the missing number
+# of leads to juniors from the archive (real leads with contacts, just lower score).
+archive_autofill: 1
+
+routing:
+  senior_min: 60
+  junior_min: 20
+
+daily_target: 10
+
+sources:
+  adzuna:
+    country: us
+    max_days_old: 1
+  telegram_channels:
+    - amerrigo
+    - rabota_newjersey

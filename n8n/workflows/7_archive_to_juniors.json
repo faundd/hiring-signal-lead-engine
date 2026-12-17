@@ -1,0 +1,247 @@
+{
+  "name": "Lead Engine · 7 Archive to juniors",
+  "nodes": [
+    {
+      "id": "ad3b9d06-ee02-5fa2-bdf5-6821ea81f29b",
+      "name": "Run from dashboard or report",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-engine/archive",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "2e0b8750-2c57-56d5-9f27-5bab5cfd53df"
+    },
+    {
+      "id": "3a9e0afc-dfe2-5797-8def-70bf93f251b0",
+      "name": "Read archive with contacts",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "<AIRTABLE_BASE_ID>",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblmxJkjgvzCzdjp9",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "options": {
+          "fields": [
+            "Dedupe key",
+            "Company",
+            "Score",
+            "Matched role",
+            "Location",
+            "Phone",
+            "Telegram",
+            "Email",
+            "Score breakdown",
+            "Post URLs",
+            "Language"
+          ]
+        },
+        "filterByFormula": "AND({Tier}='archive', {Status}='New', {Sent from archive}=BLANK(), OR({Phone}!='', {Telegram}!='', {Email}!=''), NOT(FIND('Excluded', {Reasons})))"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "c66db506-345f-59dd-b514-f5b3559dfb2c",
+      "name": "Pick best archive leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Best archive leads that have a contact and were never handed out.\n// They are real companies, just with a low score: good practice for juniors.\nconst req = $('Run from dashboard or report').first().json;\nconst count = Math.max(1, Math.min(50, parseInt(req.body?.count ?? req.query?.count) || 10));\nconst pool = $input.all().map(i => ({ id: i.json.id, f: i.json.fields ?? i.json })).filter(x => x.f['Dedupe key']);\npool.sort((a, b) => (b.f['Score'] || 0) - (a.f['Score'] || 0));\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn pool.slice(0, count).map(({ id, f }) => {\n  const urls = String(f['Post URLs'] || '').split('\\n').filter(Boolean);\n  const contacts = [f['Phone'] && `📞 ${esc(f['Phone'])}`, f['Telegram'] && `✈️ ${esc(f['Telegram'])}`,\n                    f['Email'] && `✉️ ${esc(f['Email'])}`].filter(Boolean).join('  ');\n  const text = [\n    `📦 <b>Из архива · ${f['Score'] ?? 0}/100 · Junior${f['Language'] === 'en' ? ' · EN' : ''}</b>`,\n    `<b>${esc(f['Company'])}</b> — ${esc(f['Matched role'] || 'роль не определена')}`,\n    `📍 ${esc(f['Location'] || 'локация не указана')}`,\n    contacts,\n    `\\n📊 ${esc(f['Score breakdown'] || '')}`,\n    urls.length ? `🔗 ${urls.slice(0, 8).map((u, i) => `<a href=\"${esc(u)}\">${i + 1}</a>`).join(' · ')}` : '',\n  ].filter(Boolean).join('\\n');\n  return { json: { record_id: id, chat_id: '<TELEGRAM_JUNIOR_CHAT_ID>', text } };\n});"
+      }
+    },
+    {
+      "id": "e2e669b3-24f5-53d4-9277-7f821493b164",
+      "name": "Telegram: send to juniors",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ Беру",
+                    "additionalFields": {
+                      "callback_data": "=take:{{ $json.record_id }}"
+                    }
+                  },
+                  {
+                    "text": "❌ Не подходит",
+                    "additionalFields": {
+                      "callback_data": "=skip:{{ $json.record_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "H2IH08EiIlNLni8Z",
+          "name": "Lead Engine · Telegram bot"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "5c01a4a3-9e46-5272-b2a7-fa745ff9b74f",
+      "name": "Mark as handed out",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Move handed-out leads to Junior and remember when, so they are never sent twice.\nconst now = new Date().toISOString();\nconst ids = $('Pick best archive leads').all().map(i => i.json.record_id);\nconst out = [];\nfor (let i = 0; i < ids.length; i += 10)\n  out.push({ json: { body: { typecast: true, records: ids.slice(i, i + 10).map(id =>\n    ({ id, fields: { 'Tier': 'junior', 'Sent from archive': now } })) } } });\nreturn out;"
+      }
+    },
+    {
+      "id": "5f3f6f8b-49e1-5b18-91d8-d6083cae21a5",
+      "name": "Airtable: move to Junior",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://api.airtable.com/v0/<AIRTABLE_BASE_ID>/Leads",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 250
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Run from dashboard or report": {
+      "main": [
+        [
+          {
+            "node": "Read archive with contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read archive with contacts": {
+      "main": [
+        [
+          {
+            "node": "Pick best archive leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick best archive leads": {
+      "main": [
+        [
+          {
+            "node": "Telegram: send to juniors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: send to juniors": {
+      "main": [
+        [
+          {
+            "node": "Mark as handed out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as handed out": {
+      "main": [
+        [
+          {
+            "node": "Airtable: move to Junior",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "errorWorkflow": "T9ACiQoi7rv64IKH"
+  },
+  "id": "CqdzMOkAHL3LylMo"
+}

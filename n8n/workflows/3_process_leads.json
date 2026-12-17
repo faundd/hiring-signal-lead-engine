@@ -1,0 +1,405 @@
+{
+  "name": "Lead Engine · 3 Process leads",
+  "nodes": [
+    {
+      "id": "9a318ae3-8111-5c46-a87d-9d7f3ea936c3",
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "cef20af8-fdf1-5233-9ddf-80e00bd19d4f",
+      "name": "Read CRM history",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "<AIRTABLE_BASE_ID>",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblmxJkjgvzCzdjp9",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "options": {
+          "fields": [
+            "Dedupe key",
+            "Times seen",
+            "Status",
+            "Post URLs",
+            "Channels"
+          ]
+        }
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ef7b115d-3a5a-5fac-a411-7ef1ef740f24",
+      "name": "Prepare scoring request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// CRM history: how many posts we already have for each company, its record id,\n// and the links/channels collected so far (new ones are appended, never lost).\nconst input = $('Start').first().json;\nconst history = {};\nconst records = {};\nfor (const item of $input.all()) {\n  const r = item.json;\n  const f = r.fields ?? r;\n  const key = f['Dedupe key'];\n  if (!key) continue; // empty item when the CRM is still empty\n  const lines = (v) => String(v || '').split('\\n').map(x => x.trim()).filter(Boolean);\n  const urls = lines(f['Post URLs']);\n  history[key] = urls.length || f['Times seen'] || 1;\n  records[key] = { id: r.id, status: f['Status'] ?? null, urls, channels: lines(f['Channels']) };\n}\nreturn [{ json: { request: { profile: input.profile, leads: input.leads, history }, records } }];"
+      }
+    },
+    {
+      "id": "488ed8b2-cf9d-5ac9-81fe-6ac9a9b7fc48",
+      "name": "Score leads (Python API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/score",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "52927ae3-0ae1-5641-a2f9-8428a216e62d",
+      "name": "Prepare AI request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Short summary + one talking point for every lead that goes to sales.\n// The AI only writes text; it does not decide the score (Python does).\nconst input = $('Start').first().json;\nconst leads = $json.leads.filter(l => l.tier === 'senior' || l.tier === 'junior');\nconst brief = leads.map(l => ({\n  key: l.dedupe_key, company: l.company, titles: l.titles, location: l.location,\n  salary_per_year: l.annual_salary, open_positions: l.open_positions,\n  times_seen: l.times_seen, reasons: l.reasons, language: l.language,\n  text: (l.raw_text || l.description || '').slice(0, 1200),\n}));\nconst prompt = `You help the sales team of a business with profile \"${input.profile}\".\nFor every company below write, in Russian:\n- summary: 1-2 sentences: who they are, whom they hire, on what terms.\n- talking_point: one concrete opening line for the first call, based on the facts;\n  if the company's language is \"en\", write the talking_point in English (an English-speaking rep will call)\n  (e.g. they re-post the same vacancy again and again, need several people, it is urgent).\nDo not invent facts that are not in the data. Return a JSON array of {key, summary, talking_point}.\nIf the list is empty, return [].\nCompanies:\n${JSON.stringify(brief)}`;\nreturn [{ json: { count: brief.length, body: {\n  contents: [{ role: 'user', parts: [{ text: prompt }] }],\n  generationConfig: {\n    temperature: 0.3,\n    responseMimeType: 'application/json',\n    responseSchema: { type: 'ARRAY', items: { type: 'OBJECT',\n      properties: { key: { type: 'STRING' }, summary: { type: 'STRING' }, talking_point: { type: 'STRING' } },\n      required: ['key', 'summary', 'talking_point'] } },\n  },\n} } }];"
+      }
+    },
+    {
+      "id": "1dd71bc3-3e6d-553b-86c0-6e676d7838e9",
+      "name": "AI: summary & talking point",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/ai/generate",
+        "options": {
+          "timeout": 240000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "cf6d5e66-f97b-5051-a08b-f0d963a221c9",
+      "name": "Prepare CRM writes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Turns scored leads into Airtable requests (max 10 records per request = Airtable limit).\n// New company -> create with Status \"New\". Known company -> update, but never touch\n// Status / Assigned to: that is the sales rep's data.\nconst input = $('Start').first().json;\nconst all = $('Score leads (Python API)').first().json.leads;\nconst scored = all.filter(l => l.tier !== 'no_contact'); // no phone/Telegram/email -> not a lead\nconst records = $('Prepare scoring request').first().json.records;\nconst now = new Date().toISOString();\n\nlet notes = {}, aiError = null;\ntry {\n  const g = $('AI: summary & talking point').first().json;\n  if (g.error) throw new Error(typeof g.error === 'string' ? g.error : JSON.stringify(g.error).slice(0, 300));\n  const text = g.candidates?.[0]?.content?.parts?.[0]?.text ?? '[]';\n  for (const n of JSON.parse(text)) notes[n.key] = n;\n} catch (e) { aiError = 'AI summary: ' + e.message; }\n\nconst merge = (a, b) => [...new Set([...(a || []), ...(b || [])])].filter(Boolean);\nconst channelName = (s) => String(s).replace(/^telegram:/, '');\nconst fields = (l) => {\n  const old = records[l.dedupe_key] || {};\n  const urls = merge(old.urls, l.source_urls);\n  const channels = merge(old.channels, (l.sources || [l.source]).map(channelName));\n  return {\n  'Post URLs': urls.join('\\n'),\n  'Channels': channels.join('\\n'),\n  'Posts count': urls.length || 1,\n  'Channels count': channels.length || 1,\n  'Company': l.company || l.titles[0] || 'Unknown',\n  'Dedupe key': l.dedupe_key,\n  'Tier': l.tier,\n  'Score': l.score,\n  'Matched role': l.matched_role || '',\n  'Titles': [...new Set(l.titles)].join('\\n'),\n  'Open positions': l.open_positions,\n  'Annual salary': l.annual_salary,\n  'Location': l.location || '',\n  'Source': l.source,\n  'Source URL': l.source_url || null,\n  'Original text': (l.raw_text || l.description || '').slice(0, 5000),\n  'Last seen': now,\n  'Times seen': Math.max(l.times_seen, urls.length),\n  'Phone': l.contact_phone || null,\n  'Telegram': l.contact_telegram || '',\n  'Email': l.contact_email || null,\n  'Website': l.website || null,\n  'Score breakdown': Object.entries(l.breakdown).map(([k, v]) => `${k} ${v}`).join(' · '),\n  'Reasons': l.reasons.join('\\n'),\n  'AI summary': notes[l.dedupe_key]?.summary || '',\n  'Talking point': notes[l.dedupe_key]?.talking_point || '',\n  'Profile': input.profile,\n  'Language': l.language || 'ru',\n  };\n};\n\nconst creates = scored.filter(l => !records[l.dedupe_key])\n  .map(l => ({ fields: { ...fields(l), 'Status': 'New', 'First seen': now } }));\nconst updates = scored.filter(l => records[l.dedupe_key])\n  .map(l => ({ id: records[l.dedupe_key].id, fields: fields(l) }));\nconst keyByUrl = {};\nfor (const l of all) for (const u of l.source_urls || []) keyByUrl[u] = l.dedupe_key;\nconst posts = input.posts.map(p => ({ fields: {\n  'URL': p.url, 'Source': p.source, 'Seen at': now, 'Type': p.type, 'Lead key': keyByUrl[p.url] || '' } }));\n\nconst chunk = (arr) => { const out = []; for (let i = 0; i < arr.length; i += 10) out.push(arr.slice(i, i + 10)); return out; };\nconst count = (tier) => scored.filter(l => l.tier === tier).length;\nconst errors = [...(input.errors || []), aiError].filter(Boolean);\n\nconst items = [\n  ...chunk(creates).map(r => ({ kind: 'leads-create', method: 'POST', table: 'Leads', body: { records: r, typecast: true } })),\n  ...chunk(updates).map(r => ({ kind: 'leads-update', method: 'PATCH', table: 'Leads', body: { records: r, typecast: true } })),\n  ...chunk(posts).map(r => ({ kind: 'posts', method: 'POST', table: 'Posts', body: { records: r, typecast: true } })),\n  { kind: 'run', method: 'POST', table: 'Runs', body: { typecast: true, records: [{ fields: {\n    'Run': `${now.slice(0, 16).replace('T', ' ')} · ${input.source}`,\n    'Started at': input.started_at || now,\n    'Source': input.source,\n    'Posts fetched': input.stats?.posts_fetched ?? 0,\n    'New posts': input.stats?.new_posts ?? 0,\n    'Job posts': input.stats?.job_posts ?? 0,\n    'Agencies': input.stats?.agencies ?? 0,\n    'Leads created': creates.length,\n    'Leads updated': updates.length,\n    'Senior': count('senior'), 'Junior': count('junior'), 'Archived': count('archive'),\n    'Without contact': all.length - scored.length,\n    'Errors': errors.join('\\n'),\n  } }] } },\n];\nreturn items.map(json => ({ json }));"
+      }
+    },
+    {
+      "id": "1386da11-6dd4-5d4e-87dc-8aaf714282b9",
+      "name": "Airtable: write records",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1820,
+        300
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "=https://api.airtable.com/v0/<AIRTABLE_BASE_ID>/{{ $json.table }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 250
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "c1d2986d-5eb5-5e18-a312-2540556bbb02",
+      "name": "Prepare Telegram cards",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Builds Telegram cards for leads that need a sales rep:\n//  * new companies (not archived),\n//  * known companies that re-posted and nobody has taken yet (\"New\" status).\nconst scored = $('Score leads (Python API)').first().json.leads;\nconst known = $('Prepare scoring request').first().json.records;\nconst requests = $('Prepare CRM writes').all();\nconst SENIOR = '<TELEGRAM_SENIOR_CHAT_ID>', JUNIOR = '<TELEGRAM_JUNIOR_CHAT_ID>', MAX = 10;\n\nconst saved = {}; // dedupe key -> Airtable record (id + fields) returned by the write\n$input.all().forEach((resp, i) => {\n  if (!requests[i]?.json.kind.startsWith('leads')) return;\n  for (const rec of resp.json.records || []) saved[rec.fields['Dedupe key']] = rec;\n});\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst money = (n) => n ? `~$${Math.round(n).toLocaleString('en-US')}/год` : 'зарплата не указана';\n\nconst cards = { senior: [], junior: [] };\nfor (const l of scored) {   // already sorted by score, best first\n  if (l.tier !== 'senior' && l.tier !== 'junior') continue;\n  const rec = saved[l.dedupe_key];\n  if (!rec) continue;\n  const old = known[l.dedupe_key];\n  if (old && !['New', null].includes(old.status)) continue; // someone already works on it\n  const f = rec.fields;\n  const urls = String(f['Post URLs'] || '').split('\\n').filter(Boolean);\n  const chans = String(f['Channels'] || '').split('\\n').filter(Boolean);\n  const contacts = [\n    l.contact_phone && `📞 ${esc(l.contact_phone)}`,\n    l.contact_telegram && `✈️ ${esc(l.contact_telegram)}`,\n    l.contact_email && `✉️ ${esc(l.contact_email)}`,\n    l.website && `🌐 ${esc(l.website)}`,\n  ].filter(Boolean).join('  ');\n  const lines = [\n    `${l.tier === 'senior' ? '🔥' : '🟡'} <b>${l.score}/100 · ${l.tier === 'senior' ? 'Senior' : 'Junior'}${l.language === 'en' ? ' · EN' : ''}</b>`,\n    urls.length > 1 ? `🔁 Публикаций: ${urls.length} · каналов: ${chans.length} — бесплатный найм не работает` : null,\n    `<b>${esc(f['Company'])}</b> — ${esc(l.matched_role)} × ${l.open_positions}`,\n    `📍 ${esc(l.location || 'локация не указана')} · 💰 ${money(l.annual_salary)}`,\n    contacts,\n    f['AI summary'] ? `\\n🧠 ${esc(f['AI summary'])}` : null,\n    f['Talking point'] ? `💬 <i>${esc(f['Talking point'])}</i>` : null,\n    `\\n📊 ${esc(f['Score breakdown'])}`,\n    urls.length\n      ? `🔗 ${urls.slice(0, 8).map((u, i) => `<a href=\"${esc(u)}\">${i + 1}</a>`).join(' · ')}` +\n        `${urls.length > 8 ? ` +${urls.length - 8}` : ''} (${esc(chans.join(', '))})`\n      : `🔗 ${esc(l.source)}`,\n  ].filter(x => x !== null);\n  cards[l.tier].push({ chat_id: l.tier === 'senior' ? SENIOR : JUNIOR, record_id: rec.id, text: lines.join('\\n') });\n}\nreturn [...cards.senior.slice(0, MAX), ...cards.junior.slice(0, MAX)].map(json => ({ json }));"
+      }
+    },
+    {
+      "id": "578dee5c-660b-5af3-8ad1-ff5c9d60157b",
+      "name": "Telegram: send card to sales group",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2340,
+        300
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ Беру",
+                    "additionalFields": {
+                      "callback_data": "=take:{{ $json.record_id }}"
+                    }
+                  },
+                  {
+                    "text": "❌ Не подходит",
+                    "additionalFields": {
+                      "callback_data": "=skip:{{ $json.record_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "H2IH08EiIlNLni8Z",
+          "name": "Lead Engine · Telegram bot"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "b3e275b5-562a-56c7-ab34-9dc47e45d056",
+      "name": "Run had errors?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        500
+      ],
+      "parameters": {
+        "jsCode": "const run = $('Prepare CRM writes').all().find(i => i.json.kind === 'run').json.body.records[0].fields;\nif (!run['Errors']) return [];\nreturn [{ json: { text: `⚠️ Lead Engine: прогон «${run['Run']}» завершён с ошибками:\\n${run['Errors'].slice(0, 3000)}` } }];"
+      }
+    },
+    {
+      "id": "01f6209a-cf83-5c20-9470-3ef13a0e24b7",
+      "name": "Telegram: alert admin",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2340,
+        500
+      ],
+      "parameters": {
+        "chatId": "<TELEGRAM_ALERT_CHAT_ID>",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "H2IH08EiIlNLni8Z",
+          "name": "Lead Engine · Telegram bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Read CRM history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CRM history": {
+      "main": [
+        [
+          {
+            "node": "Prepare scoring request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare scoring request": {
+      "main": [
+        [
+          {
+            "node": "Score leads (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score leads (Python API)": {
+      "main": [
+        [
+          {
+            "node": "Prepare AI request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare AI request": {
+      "main": [
+        [
+          {
+            "node": "AI: summary & talking point",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: summary & talking point": {
+      "main": [
+        [
+          {
+            "node": "Prepare CRM writes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare CRM writes": {
+      "main": [
+        [
+          {
+            "node": "Airtable: write records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: write records": {
+      "main": [
+        [
+          {
+            "node": "Prepare Telegram cards",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Run had errors?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Telegram cards": {
+      "main": [
+        [
+          {
+            "node": "Telegram: send card to sales group",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run had errors?": {
+      "main": [
+        [
+          {
+            "node": "Telegram: alert admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "errorWorkflow": "T9ACiQoi7rv64IKH"
+  },
+  "id": "lRc8bqsHUv4wbdwL"
+}

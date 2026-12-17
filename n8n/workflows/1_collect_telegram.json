@@ -1,0 +1,274 @@
+{
+  "name": "Lead Engine · 1 Collect Telegram",
+  "nodes": [
+    {
+      "id": "31c6018e-6ace-5500-884a-8265726c2a50",
+      "name": "Every 2 hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f848c46e-0299-529e-88da-83b21949ff7a",
+      "name": "Run from dashboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        420
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-engine/telegram",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "dc7f38d9-cd28-5c55-a992-62f214de6180"
+    },
+    {
+      "id": "3512e2de-9c50-5716-b165-19ea4ec0224b",
+      "name": "Fetch fresh posts (Python API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/sources/telegram",
+        "options": {},
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "profile",
+              "value": "recruiting"
+            },
+            {
+              "name": "hours",
+              "value": "48"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "ea2695bb-21a8-5704-846d-89945833e5f8",
+      "name": "Read already seen posts",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "<AIRTABLE_BASE_ID>",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tbligvsXzwAeNJOhu",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "options": {
+          "fields": [
+            "URL"
+          ]
+        },
+        "filterByFormula": "IS_AFTER({Seen at}, DATEADD(NOW(), -7, 'days'))"
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "BDJdgetb76MBQsC6",
+          "name": "Lead Engine · Airtable"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "532fee37-a7c1-5b02-b4e2-83f97a24154b",
+      "name": "Keep new posts, batch for AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Drops posts we already processed (Posts table), then packs the rest\n// into batches of 10 for one AI call each (fewer calls = cheaper, fewer rate limits).\nconst src = $('Fetch fresh posts (Python API)').first().json;\nconst seen = new Set($input.all().map(i => (i.json.fields ?? i.json).URL).filter(Boolean));\nconst fresh = src.posts.filter(p => !seen.has(p.url));\nif (!fresh.length) return [];\n\nconst instructions = `You read job-board posts from Telegram channels for Russian-speaking\nimmigrants in the USA. For EVERY post return an object with:\n- url: copy from input\n- type: \"job\" (a business hiring for itself), \"agency\" (staffing agency / recruiter /\n  digest of many vacancies / job board advertising itself), \"ad\" (advertising a product or\n  service to businesses), \"housing\" (rooms, apartments), \"service\" (someone offering\n  their own services), \"other\"\nFor type \"job\" also fill (null when unknown, never invent):\n- company: business name\n- title: job title normalized in ENGLISH, e.g. \"CDL truck driver\", \"Diesel mechanic\"\n- location: \"City, ST\"\n- salary_min, salary_max: numbers only\n- salary_period: hour | day | week | month | year | mile  (cents per mile -> mile, e.g. 0.57)\n- phone, telegram (@handle), email, website\n- open_positions: integer, 1 if not stated\nReturn a JSON array in the same order as the input.`;\n\nconst schema = { type: 'ARRAY', items: { type: 'OBJECT', properties: {\n  url: { type: 'STRING' }, type: { type: 'STRING', enum: ['job', 'agency', 'ad', 'housing', 'service', 'other'] },\n  company: { type: 'STRING', nullable: true }, title: { type: 'STRING', nullable: true },\n  location: { type: 'STRING', nullable: true },\n  salary_min: { type: 'NUMBER', nullable: true }, salary_max: { type: 'NUMBER', nullable: true },\n  salary_period: { type: 'STRING', nullable: true },\n  phone: { type: 'STRING', nullable: true }, telegram: { type: 'STRING', nullable: true },\n  email: { type: 'STRING', nullable: true }, website: { type: 'STRING', nullable: true },\n  open_positions: { type: 'INTEGER', nullable: true },\n}, required: ['url', 'type'] } };\n\nconst batches = [];\nfor (let i = 0; i < fresh.length; i += 10) batches.push(fresh.slice(i, i + 10));\nreturn batches.map(posts => ({ json: { posts, body: {\n  contents: [{ role: 'user', parts: [{ text: instructions + '\\n\\nPosts:\\n' +\n    JSON.stringify(posts.map(p => ({ url: p.url, text: p.text.slice(0, 2000) }))) }] }],\n  generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema },\n} } }));"
+      }
+    },
+    {
+      "id": "5add677d-6fd1-5619-874a-8e3f9059430a",
+      "name": "AI: classify & extract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/ai/generate",
+        "options": {
+          "timeout": 240000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 4000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "8e84ab3d-6937-59b5-9a29-69d766b69e67",
+      "name": "Posts → leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// AI answers -> leads in the common format + a log of every post (with its type).\n// If an AI batch failed, its posts are NOT logged, so the next run retries them.\nconst fetched = $('Fetch fresh posts (Python API)').first().json;\nconst batches = $('Keep new posts, batch for AI').all();\nconst leads = [], posts = [], errors = fetched.errors.map(e => `Channel ${e.channel}: ${e.error}`);\nlet jobs = 0, agencies = 0;\n\n$input.all().forEach((resp, i) => {\n  const batch = batches[i].json.posts;\n  let parsed;\n  try { parsed = JSON.parse(resp.json.candidates[0].content.parts[0].text); }\n  catch (e) { errors.push(`AI batch ${i + 1}: ${resp.json.error?.message || e.message}`); return; }\n  const byUrl = Object.fromEntries(parsed.map(p => [p.url, p]));\n  for (const post of batch) {\n    const x = byUrl[post.url] || { type: 'other' };\n    const source = 'telegram:@' + post.channel;\n    if (x.type === 'job') {\n      jobs++;\n      leads.push({\n        source, source_url: post.url, raw_text: post.text, posted_at: post.posted_at,\n        company: x.company || null, title: x.title || 'Unknown role', description: '',\n        location: x.location || null,\n        salary_min: x.salary_min ?? null, salary_max: x.salary_max ?? null,\n        salary_period: x.salary_period || 'year',\n        contact_phone: x.phone || null, contact_telegram: x.telegram || null,\n        contact_email: x.email || null, website: x.website || null,\n        open_positions: Math.max(1, x.open_positions || 1),\n      });\n    }\n    if (x.type === 'agency') agencies++;\n    posts.push({ url: post.url, source, type: x.type });\n  }\n});\n\nreturn [{ json: {\n  source: 'telegram', profile: 'recruiting', started_at: $execution.startedAt ?? new Date().toISOString(),\n  leads, posts, errors,\n  stats: { posts_fetched: fetched.posts.length, new_posts: posts.length, job_posts: jobs, agencies },\n} }];"
+      }
+    },
+    {
+      "id": "934f6025-df82-5759-a8b7-cb3092388a2e",
+      "name": "Process leads",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        300
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lRc8bqsHUv4wbdwL",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 2 hours": {
+      "main": [
+        [
+          {
+            "node": "Fetch fresh posts (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from dashboard": {
+      "main": [
+        [
+          {
+            "node": "Fetch fresh posts (Python API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch fresh posts (Python API)": {
+      "main": [
+        [
+          {
+            "node": "Read already seen posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read already seen posts": {
+      "main": [
+        [
+          {
+            "node": "Keep new posts, batch for AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep new posts, batch for AI": {
+      "main": [
+        [
+          {
+            "node": "AI: classify & extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: classify & extract": {
+      "main": [
+        [
+          {
+            "node": "Posts → leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Posts → leads": {
+      "main": [
+        [
+          {
+            "node": "Process leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "errorWorkflow": "T9ACiQoi7rv64IKH"
+  },
+  "id": "Zv0mrMBKthIL3nEd"
+}
